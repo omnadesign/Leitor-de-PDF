@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lê pra mim – PDF em voz alta</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cherry+Bomb+One&display=swap">
 <style>
 :root{--bg:#FFD93B;--grid:rgba(215,38,61,.4);--surface:#FFF6CF;--ink:#2B0A0F;--muted:#7A2A33;--line:#2B0A0F;--accent:#D7263D;--on-accent:#FFF6CF;--hl:#FFB3BC;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
@@ -39,6 +39,12 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 #text .s:hover{background:var(--hl)}
 #text .s.on{background:var(--accent);color:var(--on-accent)}
 footer{text-align:center;font-weight:700;color:var(--accent);padding:8px 16px 28px;text-shadow:1px 1px 0 var(--ink)}
+</style>
+<style id="omna-font">
+html body,html body *,html body *::before,html body *::after,input,textarea,select,button{font-family:'Cherry Bomb One',system-ui,sans-serif!important;font-weight:400!important;font-style:normal!important}
+:where(body,body *){text-transform:lowercase!important}
+h1,h2,h3,h4,h5,h6,h1 *,h2 *,h3 *,h4 *,h5 *,h6 *{text-transform:uppercase!important}
+#text,#text *{text-transform:none!important}
 </style>
 </head>
 <body>
