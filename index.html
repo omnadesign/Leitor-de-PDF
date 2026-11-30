@@ -55,6 +55,7 @@ footer{text-align:center;font-weight:700;color:var(--accent);padding:8px 16px 28
 
 <section id="app" hidden>
 <div class="panel">
+<label>Ler em<select id="lang"><option value="orig">Idioma original do PDF</option><option value="pt-BR">Português (traduzir)</option><option value="es-ES">Español (traduzir)</option><option value="en-US">English (traduzir)</option></select></label>
 <label>Voz<select id="voice"></select></label>
 <label>Velocidade: <b id="rv">1,0×</b><input id="rate" type="range" min="0.6" max="2" step="0.1" value="1"></label>
 <label>Começar na página<input id="from" type="number" min="1" value="1"></label>
@@ -69,7 +70,7 @@ footer{text-align:center;font-weight:700;color:var(--accent);padding:8px 16px 28
 <div id="text"></div>
 </section>
 </main>
-<footer>feito por @omnadesigner</footer>
+<footer>feito por @euomnadesign</footer>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -77,17 +78,20 @@ footer{text-align:center;font-weight:700;color:var(--accent);padding:8px 16px 28
 var $=function(id){return document.getElementById(id)};
 var synth=window.speechSynthesis;
 var sents=[],idx=0,playing=false,token=0,pageStart={},voices=[];
+var target='orig',done={},pending={},sampleFn=null,info='';
+var NAMES={'pt-BR':'português do Brasil','es-ES':'espanhol','en-US':'inglês'};
+function prefLang(){return target==='orig'?'pt':target.slice(0,2);}
 var status=$('status');
 
 if(!synth){status.textContent='Seu navegador não tem leitura em voz. Tente Chrome, Edge ou Safari.';}
 if(window.pdfjsLib){pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}
 
-function loadVoices(){
+function loadVoices(reset){
   if(!synth)return;
   var all=synth.getVoices();if(!all.length)return;
-  var cur=$('voice').value;
+  var cur=reset===true?'':$('voice').value;
   voices=all.slice().sort(function(a,b){
-    var pa=/^pt/i.test(a.lang)?0:1,pb=/^pt/i.test(b.lang)?0:1;
+    var re=new RegExp('^'+prefLang(),'i');var pa=re.test(a.lang)?0:1,pb=re.test(b.lang)?0:1;
     return pa-pb||a.name.localeCompare(b.name);
   });
   $('voice').innerHTML='';
@@ -117,21 +121,35 @@ async function openPdf(file){
     sents=[];pageStart={};var box=$('text');box.innerHTML='';var total=0;
     for(var p=1;p<=pdf.numPages;p++){
       var pg=await pdf.getPage(p),tc=await pg.getTextContent(),t='';
-      tc.items.forEach(function(it){t+=it.str+(it.hasEOL?'\n':' ');});
-      t=t.replace(/(\w)-\n(\w)/g,'$1$2').replace(/\s*\n\s*/g,' ').replace(/\s{2,}/g,' ').trim();
+      var prev=null;
+      tc.items.forEach(function(it){
+        if(it.str===undefined)return;
+        if(prev){
+          var h=Math.abs(prev.transform[3])||prev.height||10;
+          var sameLine=Math.abs(it.transform[5]-prev.transform[5])<h*0.5;
+          if(sameLine){
+            var gap=it.transform[4]-(prev.transform[4]+prev.width);
+            if(gap>h*0.17&&!/\s$/.test(prev.str)&&!/^\s/.test(it.str))t+=' ';
+          }else if(it.str||prev.str){t+='\n';}
+        }
+        t+=it.str;
+        if(it.hasEOL)t+='\n';
+        if(it.str)prev=it;
+      });
+      t=t.replace(/(\p{L})-\n(\p{Ll})/gu,'$1$2').replace(/\s*\n\s*/g,' ').replace(/\s{2,}/g,' ').trim();
       var h=document.createElement('span');h.className='pg';h.textContent='Página '+p;box.appendChild(h);
       pageStart[p]=sents.length;
       splitText(t).forEach(function(s){
         var el=document.createElement('span');el.className='s';el.textContent=s;
         var i=sents.length;el.addEventListener('click',function(){idx=i;start();});
         box.appendChild(el);box.appendChild(document.createTextNode(' '));
-        sents.push({t:s,el:el,p:p});total+=s.length;
+        sents.push({t:s,o:s,el:el,p:p});total+=s.length;
       });
       status.textContent='Lendo o PDF… página '+p+' de '+pdf.numPages;
     }
     if(!total){status.textContent='Esse PDF não tem texto selecionável (provavelmente é uma imagem escaneada). Ele precisa de OCR antes de ser lido.';return;}
     $('from').max=pdf.numPages;$('from').value=1;idx=0;
-    status.textContent=file.name+' · '+pdf.numPages+' páginas · '+sents.length+' frases';
+    info=status.textContent=file.name+' · '+pdf.numPages+' páginas · '+sents.length+' frases';
     $('app').hidden=false;mark();
   }catch(e){status.textContent='Não consegui abrir esse arquivo. Confira se é um PDF válido e sem senha.';}
 }
@@ -143,15 +161,49 @@ function mark(){
   $('pos').textContent=sents.length?'Frase '+(idx+1)+' de '+sents.length+' · pág. '+(sents[idx]?sents[idx].p:1):'';
 }
 
-function speak(){
+async function speak(){
   if(!playing||idx>=sents.length){playing=false;$('play').textContent='Ouvir';return;}
   var my=++token;mark();
+  if(target!=='orig'){
+    var pg=sents[idx].p;
+    if(!done[target+':'+pg]){
+      status.textContent='Traduzindo a página '+pg+'…';
+      var ok=await translatePage(pg);
+      if(my!==token||!playing)return;
+      if(!ok){pause();return;}
+      status.textContent=info;
+    }
+    if(pageStart[pg+1]!==undefined)translatePage(pg+1);
+  }
   var u=new SpeechSynthesisUtterance(sents[idx].t);
-  var v=voices[$('voice').value];if(v){u.voice=v;u.lang=v.lang;}else u.lang='pt-BR';
+  var v=voices[$('voice').value];if(v){u.voice=v;u.lang=v.lang;}else u.lang=target==='orig'?'pt-BR':target;
   u.rate=parseFloat($('rate').value);
   u.onend=function(){if(my!==token||!playing)return;idx++;speak();};
   u.onerror=function(){if(my!==token)return;};
   synth.cancel();synth.speak(u);
+}
+function pageRange(p){var a=pageStart[p],b=pageStart[p+1]!==undefined?pageStart[p+1]:sents.length;return [a,b];}
+function translatePage(p){
+  var tg=target,k=tg+':'+p;
+  if(done[k])return Promise.resolve(true);
+  if(pending[k])return pending[k];
+  pending[k]=(async function(){
+    try{
+      await Promise.resolve();
+      if(!sampleFn&&window.claude&&claude.use)sampleFn=await claude.use('sample');
+      if(!sampleFn){status.textContent='A tradução só funciona abrindo a página pelo claude.ai.';return false;}
+      var r=pageRange(p),src=[];
+      for(var i=r[0];i<r[1];i++)src.push(sents[i].o);
+      if(!src.length){done[k]=1;return true;}
+      var out=await sampleFn.json('Traduza cada item da lista JSON abaixo para '+NAMES[tg]+'. Responda SOMENTE com uma lista JSON de strings, com exatamente '+src.length+' itens, na mesma ordem, sem comentários.\n\n'+JSON.stringify(src));
+      if(!Array.isArray(out)||out.length!==src.length)throw new Error('formato');
+      if(tg!==target)return false;
+      for(var j=r[0];j<r[1];j++){sents[j].t=String(out[j-r[0]]);sents[j].el.textContent=sents[j].t;}
+      done[k]=1;return true;
+    }catch(e){status.textContent='Não consegui traduzir a página '+p+'. Tente de novo.';return false;}
+    finally{delete pending[k];}
+  })();
+  return pending[k];
 }
 function start(){if(!synth)return;playing=true;$('play').textContent='Pausar';speak();}
 function pause(){playing=false;token++;synth.cancel();$('play').textContent='Continuar';}
@@ -166,6 +218,15 @@ $('voice').onchange=function(){if(playing)speak();};
 $('from').onchange=function(){
   var p=Math.max(1,Math.min(parseInt(this.value)||1,parseInt(this.max)||1));
   this.value=p;if(pageStart[p]!==undefined){idx=pageStart[p];playing?speak():mark();}
+};
+$('lang').onchange=function(){
+  target=this.value;var was=playing;
+  token++;if(synth)synth.cancel();
+  done={};pending={};
+  sents.forEach(function(s){s.t=s.o;s.el.textContent=s.o;});
+  status.textContent=info;
+  loadVoices(true);
+  if(was){playing=true;speak();}
 };
 $('file').onchange=function(){if(this.files[0])openPdf(this.files[0]);};
 var d=$('drop');
